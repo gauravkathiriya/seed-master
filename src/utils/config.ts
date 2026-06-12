@@ -1,6 +1,5 @@
 import fs from 'fs';
 import path from 'path';
-import dotenv from 'dotenv';
 import { SeedConfig, DbType, OutputMode } from '../types';
 
 const CONFIG_FILE = 'seed-master.config.json';
@@ -19,7 +18,7 @@ export function loadConfig(): SeedConfig {
       const raw = fs.readFileSync(configPath, 'utf-8');
       fileConfig = JSON.parse(raw) as Partial<SeedConfig>;
     } catch {
-      
+
     }
   }
 
