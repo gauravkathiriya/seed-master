@@ -1,0 +1,74 @@
+import { Pool, PoolClient } from 'pg';
+import { DbAdapter } from '../types';
+
+export class PostgresAdapter implements DbAdapter {
+  private pool: Pool;
+  private client: PoolClient | null = null;
+
+  constructor(private readonly connectionString: string) {
+    this.pool = new Pool({ connectionString });
+  }
+
+  async connect(): Promise<void> {
+    try {
+      this.client = await this.pool.connect();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      throw new Error(`PostgreSQL connection failed: ${msg}`);
+    }
+  }
+
+  async insertBatch(model: string, records: Record<string, unknown>[]): Promise<void> {
+    if (!this.client) throw new Error('PostgreSQL: not connected');
+    if (records.length === 0) return;
+
+    const columns = Object.keys(records[0]);
+    const tableName = model.toLowerCase();
+
+    const params: unknown[] = [];
+    const rowPlaceholders: string[] = [];
+
+    records.forEach((record) => {
+      const valuePlaceholders: string[] = [];
+      columns.forEach((col) => {
+        params.push(record[col]);
+        valuePlaceholders.push(`$${params.length}`);
+      });
+      rowPlaceholders.push(`(${valuePlaceholders.join(', ')})`);
+    });
+
+    const sql = [
+      `INSERT INTO "${tableName}"`,
+      `(${columns.map((c) => `"${c}"`).join(', ')})`,
+      `VALUES ${rowPlaceholders.join(', ')}`,
+    ].join(' ');
+
+    try {
+      await this.client.query(sql, params);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      throw new Error(`PostgreSQL insert failed on table "${tableName}": ${msg}`);
+    }
+  }
+
+  async fetchIds(model: string): Promise<unknown[]> {
+    if (!this.client) throw new Error('PostgreSQL: not connected');
+    const tableName = model.toLowerCase();
+
+    try {
+      const result = await this.client.query(`SELECT id FROM "${tableName}" LIMIT 10000`);
+      return result.rows.map((row: { id: unknown }) => row.id);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      throw new Error(`PostgreSQL fetchIds failed on table "${tableName}": ${msg}`);
+    }
+  }
+
+  async disconnect(): Promise<void> {
+    if (this.client) {
+      this.client.release();
+      this.client = null;
+    }
+    await this.pool.end();
+  }
+}

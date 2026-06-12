@@ -1,0 +1,6 @@
+{
+  "db": "postgres",
+  "connection": "postgresql://user:pass@localhost:5432/mydb",
+  "batchSize": 100,
+  "defaultOutput": "insert"
+}
