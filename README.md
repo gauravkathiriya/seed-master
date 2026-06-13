@@ -17,6 +17,8 @@
 - 📤 **Multiple outputs** — direct DB insert, JSON, SQL, CSV
 - 🔗 **Relationship support** — `--ref users:userId` to link records
 - ⚙️ **Config file** — `seed-master.config.json` for project defaults
+- 🧪 **`dummy` command** — instantly preview fake JSON without any database
+- 🛡️ **`seed` command** — seed into DB and auto-detect missing tables with a create prompt
 
 ---
 
@@ -24,19 +26,21 @@
 
 ### One-time use (no install needed)
 ```bash
-npx seed-master generate users 1000
+npx seed-master dummy users 5
+npx seed-master seed users 1000 --connection postgresql://user:pass@localhost:5432/mydb
 ```
 
 ### Install globally
 ```bash
 npm install -g seed-master
-seed-master generate products 500
+seed-master dummy products 10
+seed-master seed products 500 --connection postgresql://user:pass@localhost:5432/mydb
 ```
 
 ### Install as dev dependency
 ```bash
 npm install --save-dev seed-master
-npx seed-master generate orders 200
+npx seed-master seed orders 200 --connection mysql://user:pass@localhost:3306/mydb
 ```
 
 ---
@@ -44,30 +48,149 @@ npx seed-master generate orders 200
 ## 🚀 Quick Start
 
 ```bash
-# Seed 1000 users into PostgreSQL
-npx seed-master generate users 1000 --db postgres
+# Preview fake user data instantly (no database needed)
+npx seed-master dummy users 5
 
-# Generate 500 products as JSON (no DB required)
-npx seed-master generate products 500 --output json
+# Seed 1000 users into PostgreSQL (creates table if missing)
+npx seed-master seed users 1000 --connection postgresql://user:pass@localhost:5432/mydb
+
+# Seed 500 products into MySQL
+npx seed-master seed products 500 --connection mysql://user:pass@localhost:3306/shop
 
 # Seed 200 orders into MongoDB
-npx seed-master generate orders 200 --db mongo
+npx seed-master seed orders 200 --connection mongodb://localhost:27017/mydb
 
-# Generate SQL INSERT file
-npx seed-master generate addresses 100 --output sql
+# Preview a custom schema as JSON
+npx seed-master dummy --schema ./my-schema.json 10
 
-# Use a custom schema
-npx seed-master generate --schema ./my-schema.json 300 --output json
-
-# List available built-in models
+# List all available built-in models
 npx seed-master list
+```
+
+---
+
+## 🧪 `dummy` — Preview Fake Data (No Database)
+
+The `dummy` command generates and prints fake JSON to stdout. No database connection required — great for quickly checking what a model's data looks like.
+
+```bash
+seed-master dummy <model> [count] [--schema <path>]
+```
+
+### Examples
+
+```bash
+# Print 5 fake users as JSON
+npx seed-master dummy users 5
+
+# Print 10 fake products (default count is 10)
+npx seed-master dummy products
+
+# Preview a custom schema
+npx seed-master dummy mymodel 3 --schema ./my-schema.json
+
+# Pipe into a file
+npx seed-master dummy orders 100 > orders.json
+
+# Pipe into jq for inspection
+npx seed-master dummy users 1 | jq .
+```
+
+### Sample output
+
+```json
+[
+  {
+    "id": "b8067702-f98e-4d58-9cbf-706b0ccc8a66",
+    "name": "Jeffrey Schaden",
+    "email": "sandy51@yahoo.com",
+    "phone": "629.390.9628 x227",
+    "passwordHash": "7f3fcadde799308a68007d9a57392680ecd5ded27bc9c0c0bdf6710a0bf89fee",
+    "avatar": "https://avatars.example.com/154.jpg",
+    "createdAt": "2024-09-05T08:26:51.477Z"
+  }
+]
+```
+
+---
+
+## 🛡️ `seed` — Seed Data into a Database
+
+The `seed` command inserts fake data directly into your database. It **checks whether the target table exists** before seeding — and if it doesn't, it asks you whether to create it automatically.
+
+```bash
+seed-master seed <model> <count> --connection <url> [--batch-size <n>] [--schema <path>]
+```
+
+### Table auto-create prompt
+
+If the table does not exist in the database, you will be prompted:
+
+```
+⚠  Table "users" does not exist in the database.
+  → Create table "users" now? (y/n): y
+✓  Table "users" created successfully.
+[████████████████████░░░░] 80% | 800/1000 | ETA: 2s
+```
+
+- Answer **`y`** — the table is created automatically based on the model's field types, then seeding continues.
+- Answer **`n`** — seeding is aborted cleanly with no data written.
+
+> **Note:** For MongoDB, collections are schema-less and auto-created on first insert — no prompt is shown.
+
+### Column type inference
+
+When creating a table, seed-master infers column types from the model's field values:
+
+| Value type | PostgreSQL | MySQL |
+|-----------|-----------|-------|
+| Integer | `INTEGER` | `INT` |
+| Float/Decimal | `NUMERIC` | `DECIMAL(10,2)` |
+| Boolean | `BOOLEAN` | `TINYINT(1)` |
+| ISO date string | `TIMESTAMPTZ` | `DATETIME` |
+| Everything else | `TEXT` | `TEXT` |
+
+### Examples
+
+```bash
+# Seed 1000 users into PostgreSQL
+npx seed-master seed users 1000 --connection postgresql://user:pass@localhost:5432/mydb
+
+# Seed 500 products into MySQL
+npx seed-master seed products 500 --connection mysql://user:pass@localhost:3306/shop
+
+# Seed 200 orders into MongoDB
+npx seed-master seed orders 200 --connection mongodb://localhost:27017/mydb
+
+# Custom batch size
+npx seed-master seed posts 10000 --connection postgresql://... --batch-size 500
+
+# Custom schema
+npx seed-master seed employees 300 --connection postgresql://... --schema ./employees.json
 ```
 
 ---
 
 ## 🗄️ Database Setup
 
-### `.env` file (recommended)
+### Explicit `--connection` flag
+
+Pass the URL directly on the command line:
+
+```bash
+npx seed-master seed users 100 --connection "postgresql://user:pass@localhost:5432/mydb"
+```
+
+### Connection URL formats
+
+| Database      | Example URL |
+|---------------|-------------|
+| PostgreSQL    | `postgresql://user:pass@localhost:5432/mydb` |
+| MySQL         | `mysql://user:pass@localhost:3306/mydb` |
+| MongoDB       | `mongodb://localhost:27017/mydb` |
+| MongoDB Atlas | `mongodb+srv://user:pass@cluster.mongodb.net/mydb` |
+
+### `.env` file (for `generate` command)
 
 Copy `.env.example` to `.env` in your project root:
 
@@ -77,20 +200,9 @@ cp .env.example .env
 
 Then set your connection URL:
 
-| Database   | Example URL |
-|------------|-------------|
-| PostgreSQL | `DATABASE_URL=postgresql://user:pass@localhost:5432/mydb` |
-| MySQL      | `DATABASE_URL=mysql://user:pass@localhost:3306/mydb` |
-| MongoDB    | `DATABASE_URL=mongodb://localhost:27017/mydb` |
-| MongoDB Atlas | `DATABASE_URL=mongodb+srv://user:pass@cluster.mongodb.net/mydb` |
-
-### Explicit `--connection` flag
-
-```bash
-npx seed-master generate users 100 --connection "postgresql://user:pass@localhost:5432/mydb"
 ```
-
-> **Note:** For PostgreSQL and MySQL, the target table must already exist. seed-master does **not** auto-create tables. Use `--output sql` to generate a script you can review first.
+DATABASE_URL=postgresql://user:pass@localhost:5432/mydb
+```
 
 ---
 
@@ -126,9 +238,13 @@ Create a JSON file describing your model:
 }
 ```
 
-Then run:
+Preview data first with `dummy`, then seed:
 ```bash
-npx seed-master generate --schema ./my-schema.json 500 --output json
+# Preview
+npx seed-master dummy --schema ./my-schema.json 5
+
+# Seed into DB
+npx seed-master seed employees 500 --connection postgresql://... --schema ./my-schema.json
 ```
 
 ### Supported faker methods
@@ -153,7 +269,7 @@ Any method from [`@faker-js/faker`](https://fakerjs.dev/api/) is supported:
 
 ---
 
-## 📤 Output Modes
+## 📤 Output Modes (`generate` command)
 
 | Mode     | Flag               | Description |
 |----------|--------------------|-------------|
@@ -170,7 +286,7 @@ Link generated records to existing records in another table/collection:
 
 ```bash
 # First, seed users
-npx seed-master generate users 100 --db postgres
+npx seed-master seed users 100 --connection postgresql://...
 
 # Then seed orders, referencing real user IDs
 npx seed-master generate orders 200 --db postgres --ref users:userId
@@ -202,12 +318,21 @@ Create `seed-master.config.json` at your project root for persistent defaults:
 ## 📊 CLI Reference
 
 ```
-Usage: seed-master generate [model] [count] [options]
-       seed-master list
+Usage: seed-master <command> [options]
 
 Commands:
-  generate [model] [count]   Generate and seed fake data
-  list                       List all built-in model templates
+  dummy <model> [count]              Print fake JSON to stdout — no database needed
+  seed <model> <count>               Seed data into a database (prompts to create table if missing)
+  generate [model] [count]           Generate and seed fake data (advanced, supports all output modes)
+  list                               List all built-in model templates
+
+Options for dummy:
+  --schema <path>       Path to custom JSON schema file
+
+Options for seed:
+  --connection <url>    Database connection URL  (required)
+  --batch-size <n>      Records per batch        [default: 100]
+  --schema <path>       Path to custom JSON schema file
 
 Options for generate:
   --db <type>           Database type: postgres | mysql | mongo
@@ -216,6 +341,8 @@ Options for generate:
   --batch-size <n>      Records per batch                        [default: 100]
   --schema <path>       Path to custom JSON schema file
   --ref <ref>           Relationship: <model>:<field> (e.g. users:userId)
+
+Global:
   -v, --version         Show version
   -h, --help            Show help
 ```
@@ -223,26 +350,22 @@ Options for generate:
 ### Examples
 
 ```bash
-# Basic usage
-npx seed-master generate users 1000
+# ── dummy ─────────────────────────────────────────────────────────────────────
+npx seed-master dummy users 5
+npx seed-master dummy products
+npx seed-master dummy orders 3 | jq .
 
-# With explicit DB type
-npx seed-master generate products 500 --db postgres
+# ── seed ──────────────────────────────────────────────────────────────────────
+npx seed-master seed users 1000 --connection postgresql://user:pass@localhost:5432/mydb
+npx seed-master seed products 500 --connection mysql://user:pass@localhost:3306/shop
+npx seed-master seed orders 200 --connection mongodb://localhost:27017/mydb
+npx seed-master seed posts 10000 --connection postgresql://... --batch-size 500
 
-# MongoDB with JSON output
+# ── generate (advanced) ───────────────────────────────────────────────────────
+npx seed-master generate users 1000 --output json
 npx seed-master generate orders 200 --db mongo --output json
-
-# Custom batch size
-npx seed-master generate posts 10000 --batch-size 500
-
-# Custom schema to CSV
 npx seed-master generate --schema ./employees.json 1000 --output csv
-
-# Relationship linking
 npx seed-master generate orders 200 --db postgres --ref users:userId
-
-# Override connection URL
-npx seed-master generate users 50 --connection "postgresql://admin:secret@db.example.com:5432/prod"
 ```
 
 ---
@@ -261,7 +384,8 @@ npm install
 npm run build
 
 # Run in dev mode (ts-node)
-npm run dev -- generate users 10 --output json
+npm run dev -- dummy users 5
+npm run dev -- seed users 10 --connection postgresql://user:pass@localhost:5432/mydb
 
 # Type check (no emit)
 npm run lint
@@ -274,7 +398,7 @@ npm run lint
 ```
 seed-master/
 ├── src/
-│   ├── cli.ts                     # Entry point — commander setup
+│   ├── cli.ts                     # Entry point — commander setup & all commands
 │   ├── types.ts                   # Shared TypeScript interfaces
 │   ├── generator/
 │   │   ├── index.ts               # Core generation orchestrator
@@ -287,9 +411,9 @@ seed-master/
 │   │       └── addresses.ts
 │   ├── db/
 │   │   ├── index.ts               # DB type detection & adapter factory
-│   │   ├── postgres.ts            # PostgreSQL adapter (pg)
-│   │   ├── mysql.ts               # MySQL adapter (mysql2)
-│   │   └── mongo.ts               # MongoDB adapter (mongodb)
+│   │   ├── postgres.ts            # PostgreSQL adapter (pg) — tableExists, createTable
+│   │   ├── mysql.ts               # MySQL adapter (mysql2) — tableExists, createTable
+│   │   └── mongo.ts               # MongoDB adapter (mongodb) — auto-creates collections
 │   ├── output/
 │   │   ├── json.ts
 │   │   ├── sql.ts

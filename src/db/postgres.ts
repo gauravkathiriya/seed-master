@@ -18,6 +18,27 @@ export class PostgresAdapter implements DbAdapter {
     }
   }
 
+  async tableExists(model: string): Promise<boolean> {
+    if (!this.client) throw new Error('PostgreSQL: not connected');
+    const tableName = model.toLowerCase();
+    const result = await this.client.query(
+      `SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = $1`,
+      [tableName]
+    );
+    return result.rowCount !== null && result.rowCount > 0;
+  }
+
+  async createTable(model: string, sampleRecord: Record<string, unknown>): Promise<void> {
+    if (!this.client) throw new Error('PostgreSQL: not connected');
+    const tableName = model.toLowerCase();
+    const columns = Object.entries(sampleRecord).map(([col, val]) => {
+      const pgType = inferPgType(val);
+      return `"${col}" ${pgType}`;
+    });
+    const sql = `CREATE TABLE IF NOT EXISTS "${tableName}" (${columns.join(', ')})`;
+    await this.client.query(sql);
+  }
+
   async insertBatch(model: string, records: Record<string, unknown>[]): Promise<void> {
     if (!this.client) throw new Error('PostgreSQL: not connected');
     if (records.length === 0) return;
@@ -71,4 +92,15 @@ export class PostgresAdapter implements DbAdapter {
     }
     await this.pool.end();
   }
+}
+
+function inferPgType(val: unknown): string {
+  if (typeof val === 'number') {
+    return Number.isInteger(val) ? 'INTEGER' : 'NUMERIC';
+  }
+  if (typeof val === 'boolean') return 'BOOLEAN';
+  if (val instanceof Date) return 'TIMESTAMPTZ';
+  // ISO date strings
+  if (typeof val === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(val)) return 'TIMESTAMPTZ';
+  return 'TEXT';
 }

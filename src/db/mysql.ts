@@ -15,6 +15,27 @@ export class MySqlAdapter implements DbAdapter {
     }
   }
 
+  async tableExists(model: string): Promise<boolean> {
+    if (!this.connection) throw new Error('MySQL: not connected');
+    const tableName = model.toLowerCase();
+    const [rows] = await this.connection.execute<mysql.RowDataPacket[]>(
+      `SELECT 1 FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?`,
+      [tableName]
+    );
+    return rows.length > 0;
+  }
+
+  async createTable(model: string, sampleRecord: Record<string, unknown>): Promise<void> {
+    if (!this.connection) throw new Error('MySQL: not connected');
+    const tableName = model.toLowerCase();
+    const columns = Object.entries(sampleRecord).map(([col, val]) => {
+      const mysqlType = inferMysqlType(val);
+      return `\`${col}\` ${mysqlType}`;
+    });
+    const sql = `CREATE TABLE IF NOT EXISTS \`${tableName}\` (${columns.join(', ')})`;
+    await this.connection.execute(sql);
+  }
+
   async insertBatch(model: string, records: Record<string, unknown>[]): Promise<void> {
     if (!this.connection) throw new Error('MySQL: not connected');
     if (records.length === 0) return;
@@ -68,4 +89,14 @@ export class MySqlAdapter implements DbAdapter {
       this.connection = null;
     }
   }
+}
+
+function inferMysqlType(val: unknown): string {
+  if (typeof val === 'number') {
+    return Number.isInteger(val) ? 'INT' : 'DECIMAL(10,2)';
+  }
+  if (typeof val === 'boolean') return 'TINYINT(1)';
+  if (val instanceof Date) return 'DATETIME';
+  if (typeof val === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(val)) return 'DATETIME';
+  return 'TEXT';
 }

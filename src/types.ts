@@ -32,6 +32,8 @@ export interface SeedOptions {
 
 export interface DbAdapter {
   connect(): Promise<void>;
+  tableExists(model: string): Promise<boolean>;
+  createTable(model: string, sampleRecord: Record<string, unknown>): Promise<void>;
   insertBatch(model: string, records: Record<string, unknown>[]): Promise<void>;
   fetchIds(model: string): Promise<unknown[]>;
   disconnect(): Promise<void>;

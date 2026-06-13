@@ -1,6 +1,6 @@
 {
   "name": "seed-master",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "description": "Generate realistic fake seed data and insert directly into PostgreSQL, MySQL, or MongoDB via a single CLI command.",
   "author": "Gaurav Kathiriya",
   "license": "MIT",

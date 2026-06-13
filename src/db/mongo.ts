@@ -38,6 +38,16 @@ export class MongoAdapter implements DbAdapter {
     }
   }
 
+  // MongoDB collections are created automatically on first insert.
+  async tableExists(_model: string): Promise<boolean> {
+    return true;
+  }
+
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  async createTable(_model: string, _sampleRecord: Record<string, unknown>): Promise<void> {
+    // No-op for MongoDB — collections are schema-less and auto-created.
+  }
+
   async insertBatch(model: string, records: Record<string, unknown>[]): Promise<void> {
     if (!this.db) throw new Error('MongoDB: not connected');
     if (records.length === 0) return;

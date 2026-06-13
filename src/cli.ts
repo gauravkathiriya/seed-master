@@ -1,4 +1,5 @@
 import { Command, InvalidArgumentError } from 'commander';
+import * as readline from 'readline';
 import { loadConfig, parseDbType, parseOutputMode } from './utils/config';
 import {
   printBanner,
@@ -23,6 +24,158 @@ program
   .description('Generate realistic fake seed data and insert into PostgreSQL, MySQL, or MongoDB.')
   .version(VERSION, '-v, --version');
 
+// ─── dummy command ────────────────────────────────────────────────────────────
+// Simply generates dummy JSON for a model and prints it to stdout.
+// No database needed.
+program
+  .command('dummy <model> [count]')
+  .description('Generate dummy JSON data for a model and print it to stdout. No database required.')
+  .option('--schema <path>', 'Path to a custom JSON schema file')
+  .action((model: string, countArg: string | undefined, opts: { schema?: string }) => {
+    try {
+      const count = parseInt(countArg ?? '10', 10);
+      if (isNaN(count) || count < 1) {
+        throw new Error(`Invalid count: "${countArg}". Must be a positive integer.`);
+      }
+
+      const generator = resolveGenerator(model, opts.schema);
+      const records: Record<string, unknown>[] = [];
+
+      for (let i = 0; i < count; i++) {
+        records.push(generator());
+      }
+
+      console.log(JSON.stringify(records, null, 2));
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      logError(msg);
+      process.exit(1);
+    }
+  });
+
+// ─── seed command ─────────────────────────────────────────────────────────────
+// Seeds data into a database. If the table doesn't exist, asks to create it.
+program
+  .command('seed <model> <count>')
+  .description('Seed fake data into a database table. Asks to create the table if it does not exist.')
+  .requiredOption('--connection <url>', 'Database connection URL (e.g. postgresql://user:pass@localhost:5432/mydb)')
+  .option('--schema <path>', 'Path to a custom JSON schema file')
+  .option(
+    '--batch-size <n>',
+    'Number of records per batch (default: 100)',
+    (val: string) => {
+      const n = parseInt(val, 10);
+      if (isNaN(n) || n < 1) throw new InvalidArgumentError('--batch-size must be a positive integer');
+      return n;
+    }
+  )
+  .action(async (model: string, countArg: string, opts: {
+    connection: string;
+    schema?: string;
+    batchSize?: number;
+  }) => {
+    try {
+      await runSeed(model, countArg, opts);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      logError(msg);
+      process.exit(1);
+    }
+  });
+
+async function runSeed(
+  model: string,
+  countArg: string,
+  opts: { connection: string; schema?: string; batchSize?: number }
+): Promise<void> {
+  const config = loadConfig();
+  const count = parseInt(countArg, 10);
+  if (isNaN(count) || count < 1) {
+    throw new Error(`Invalid count: "${countArg}". Must be a positive integer.`);
+  }
+
+  const connection = opts.connection;
+  const batchSize = opts.batchSize ?? config.batchSize ?? 100;
+
+  const options: SeedOptions = {
+    model,
+    count,
+    connection,
+    output: 'insert',
+    batchSize,
+    schema: opts.schema,
+  };
+
+  // Show banner
+  let dbLabel = connection.slice(0, 50);
+  try {
+    const detectedType = detectDbType(connection);
+    const url = new URL(
+      connection
+        .replace('mongodb+srv://', 'https://')
+        .replace('mongodb://', 'http://')
+        .replace('mysql://', 'http://')
+        .replace('postgresql://', 'http://')
+        .replace('postgres://', 'http://')
+    );
+    dbLabel = `${capitalize(String(detectedType))} (${url.hostname}:${url.port || defaultPort(detectedType)}${url.pathname})`;
+  } catch { /* ignore */ }
+
+  printBanner({ model, count, dbLabel, output: 'insert' });
+
+  const generator = resolveGenerator(model, opts.schema);
+
+  const adapter = createAdapter(options);
+  await adapter.connect();
+
+  // ── Table existence check ────────────────────────────────────────────────
+  const exists = await adapter.tableExists(model);
+  if (!exists) {
+    const tableName = model.toLowerCase();
+    logWarn(`Table "${tableName}" does not exist in the database.`);
+
+    const yes = await askYesNo(`  → Create table "${tableName}" now? (y/n): `);
+    if (!yes) {
+      logError('Seeding aborted — table was not created.');
+      await adapter.disconnect();
+      process.exit(1);
+    }
+
+    // Generate one sample record to infer the schema
+    const sample = generator();
+    await adapter.createTable(model, sample);
+    logInfo(`Table "${tableName}" created successfully.`);
+  }
+
+  // ── Seed loop ────────────────────────────────────────────────────────────
+  const progress = new SeedProgress(count);
+  progress.start();
+
+  const startTime = Date.now();
+  let totalInserted = 0;
+  let errors = 0;
+
+  for (const batch of generateBatches(generator, count, batchSize)) {
+    try {
+      await adapter.insertBatch(model, batch);
+      totalInserted += batch.length;
+    } catch (batchErr) {
+      errors++;
+      const msg = batchErr instanceof Error ? batchErr.message : String(batchErr);
+      progress.stop();
+      logError(`Batch error: ${msg}`);
+      progress.start();
+    }
+    progress.increment(batch.length);
+  }
+
+  progress.stop();
+  await adapter.disconnect();
+
+  printSummary({ model, count: totalInserted, elapsedMs: Date.now() - startTime, errors });
+}
+
+// ─── generate command (original) ──────────────────────────────────────────────
 program
   .command('generate [model] [count]')
   .description('Generate and seed fake data for a built-in or custom model.')
@@ -88,6 +241,21 @@ program
     models.forEach((m) => console.log(`     • ${m}`));
     console.log('\n  Use --schema <path> for custom models.\n');
   });
+
+// ─── Helpers ──────────────────────────────────────────────────────────────────
+
+/**
+ * Prompt the user with a yes/no question. Returns true if they answer y/yes.
+ */
+function askYesNo(question: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+    rl.question(question, (answer) => {
+      rl.close();
+      resolve(answer.trim().toLowerCase() === 'y' || answer.trim().toLowerCase() === 'yes');
+    });
+  });
+}
 
 async function runGenerate(
   modelArg: string | undefined,
